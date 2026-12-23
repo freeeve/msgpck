@@ -572,3 +572,30 @@ func TestDecodeFloatFromIntegers(t *testing.T) {
 		})
 	}
 }
+
+// TestEncoderHeaderBoundaries checks the exact header bytes on both sides of
+// each length boundary.
+func TestEncoderHeaderBoundaries(t *testing.T) {
+	tests := []struct {
+		length      int
+		array, dict []byte
+	}{
+		{15, []byte{0x9f}, []byte{0x8f}},
+		{16, []byte{formatArray16, 0, 16}, []byte{formatMap16, 0, 16}},
+		{65535, []byte{formatArray16, 0xff, 0xff}, []byte{formatMap16, 0xff, 0xff}},
+		{65536, []byte{formatArray32, 0, 1, 0, 0}, []byte{formatMap32, 0, 1, 0, 0}},
+	}
+	e := NewEncoder(8)
+	for _, tc := range tests {
+		e.Reset()
+		e.EncodeArrayHeader(tc.length)
+		if !bytes.Equal(e.Bytes(), tc.array) {
+			t.Errorf("array header %d: got % x, want % x", tc.length, e.Bytes(), tc.array)
+		}
+		e.Reset()
+		e.EncodeMapHeader(tc.length)
+		if !bytes.Equal(e.Bytes(), tc.dict) {
+			t.Errorf("map header %d: got % x, want % x", tc.length, e.Bytes(), tc.dict)
+		}
+	}
+}

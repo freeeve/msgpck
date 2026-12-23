@@ -311,3 +311,35 @@ func TestTypedDecode(t *testing.T) {
 		}
 	})
 }
+
+// TestDecodeAnyIntegerBoundaries checks the Go type and value chosen for
+// integers in untyped maps: int64 unless the value only fits in uint64.
+func TestDecodeAnyIntegerBoundaries(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  []byte
+		want any
+	}{
+		{"uint8", []byte{formatUint8, 200}, int64(200)},
+		{"uint16", []byte{formatUint16, 0xff, 0xff}, int64(65535)},
+		{"uint32", []byte{formatUint32, 0xff, 0xff, 0xff, 0xff}, int64(4294967295)},
+		{"uint64 max int64", []byte{formatUint64, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, int64(9223372036854775807)},
+		{"uint64 overflow", []byte{formatUint64, 0x80, 0, 0, 0, 0, 0, 0, 0}, uint64(9223372036854775808)},
+		{"int64 min", []byte{formatInt64, 0x80, 0, 0, 0, 0, 0, 0, 0}, int64(-9223372036854775808)},
+	}
+	type payload struct {
+		M map[string]any `msgpack:"m"`
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append([]byte{fixmapPrefix | 1, 0xa1, 'm', fixmapPrefix | 1, 0xa1, 'k'}, tc.raw...)
+			var out payload
+			if err := GetStructDecoder[payload](false).Decode(data, &out); err != nil {
+				t.Fatalf(errMsgDecodeFailed, err)
+			}
+			if out.M["k"] != tc.want {
+				t.Errorf("got %T(%v), want %T(%v)", out.M["k"], out.M["k"], tc.want, tc.want)
+			}
+		})
+	}
+}

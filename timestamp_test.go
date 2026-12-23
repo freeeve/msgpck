@@ -190,3 +190,47 @@ func TestExtToTimestampErrors(t *testing.T) {
 		}
 	})
 }
+
+// TestExtToTimestampFormats covers all three wire formats, comparing the ext
+// conversion with the streaming decoder on the same bytes.
+func TestExtToTimestampFormats(t *testing.T) {
+	tests := []struct {
+		name    string
+		ts      time.Time
+		dataLen int
+	}{
+		{"timestamp32", time.Unix(1000000, 0).UTC(), 4},
+		{"timestamp64 nanos", time.Unix(1000000, 123456789).UTC(), 8},
+		{"timestamp64 max", time.Unix(1<<34-1, 999999999).UTC(), 8},
+		{"timestamp96 negative", time.Unix(-1, 5).UTC(), 12},
+		{"timestamp96 far future", time.Unix(1<<34, 999999999).UTC(), 12},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			data := MarshalTimestamp(tc.ts)
+			v, err := NewDecoder(data).Decode()
+			if err != nil {
+				t.Fatalf(errMsgDecodeFailed, err)
+			}
+			if len(v.Ext.Data) != tc.dataLen {
+				t.Fatalf(errMsgGotLen, len(v.Ext.Data), tc.dataLen)
+			}
+			got, err := ExtToTimestamp(v.Ext)
+			if err != nil {
+				t.Fatalf(errMsgUnexpectedErr, err)
+			}
+			if !got.Equal(tc.ts) || got.Location() != time.UTC {
+				t.Errorf(errMsgGotWant, got, tc.ts)
+			}
+			streamed, err := UnmarshalTimestamp(data)
+			if err != nil || !streamed.Equal(got) {
+				t.Errorf("UnmarshalTimestamp: got %v, err %v, want %v", streamed, err, got)
+			}
+			for n := range data {
+				if _, err := UnmarshalTimestamp(data[:n]); err != ErrUnexpectedEOF {
+					t.Errorf("truncated to %d bytes: "+errMsgUnexpectedEOF, n, err)
+				}
+			}
+		})
+	}
+}
