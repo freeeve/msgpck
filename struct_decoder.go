@@ -78,13 +78,14 @@ func newStructDecoder[T any]() *StructDecoder[T] {
 	return dec
 }
 
-// ZeroCopy returns a zero-copy version of this decoder.
-// Strings will point directly into the input buffer - no allocations!
-// WARNING: Decoded strings are only valid while the input buffer exists.
-// Use this when the input buffer outlives the decoded struct (e.g., from database).
+// ZeroCopy returns a zero-copy version of this decoder, leaving sd unchanged.
+//
+// WARNING: decoded strings and []byte values share memory with the input. See
+// [GetStructDecoder] for what that requires of the caller.
 func (sd *StructDecoder[T]) ZeroCopy() *StructDecoder[T] {
-	sd.zeroCopy = true
-	return sd
+	zc := *sd
+	zc.zeroCopy = true
+	return &zc
 }
 
 // Decode decodes msgpack data into the struct.
@@ -1311,8 +1312,22 @@ var structDecoderZeroCopyCache sync.Map
 
 // GetStructDecoder returns a cached decoder for type T.
 // Creates one if it doesn't exist.
-// If zeroCopy is true, strings point directly into the input buffer and are
-// only valid while the buffer exists.
+//
+// With zeroCopy false, decoded values own their memory and the input may be
+// reused freely. This is the right choice unless profiling says otherwise.
+//
+// WARNING: with zeroCopy true, decoded strings (including map keys) and []byte
+// values share memory with the input instead of being copied. While any of
+// them is in use:
+//   - Do not modify or reuse the input. Strings would silently change, and maps
+//     keyed by them would stop finding their entries. Take particular care with
+//     pooled buffers and buffers passed to Read.
+//   - Do not write or append to a decoded []byte, which can overwrite the input.
+//   - Do not unmap or free input that Go does not manage, such as a
+//     memory-mapped file. Later access can crash the program.
+//
+// A single retained string also keeps the whole input in memory. Use
+// strings.Clone or bytes.Clone for values that must outlive the input.
 func GetStructDecoder[T any](zeroCopy bool) *StructDecoder[T] {
 	var zero T
 	key := reflect.TypeOf(zero)
