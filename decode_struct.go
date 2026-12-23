@@ -428,10 +428,11 @@ func (d *Decoder) decodeIntoValue(rv reflect.Value) error {
 		return d.decodeIntoStruct(rv, format)
 
 	case reflect.Ptr:
-		// Allocate and decode
+		// Allocate and decode, rewinding so the pointee sees its own format byte
 		if rv.IsNil() {
 			rv.Set(reflect.New(rv.Type().Elem()))
 		}
+		d.pos--
 		return d.decodeIntoValue(rv.Elem())
 
 	case reflect.Interface:

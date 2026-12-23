@@ -14,45 +14,33 @@ type StructDecoder[T any] struct {
 }
 
 type structField struct {
-	name       string       // msgpack field name
-	offset     uintptr      // field offset in struct
-	kind       reflect.Kind // field type
-	elem       reflect.Type // for slices/maps: element type; for pointers: pointed-to type
-	structType reflect.Type // for struct fields: the struct type
+	name      string       // msgpack field name
+	offset    uintptr      // field offset in struct
+	kind      reflect.Kind // field kind
+	typ       reflect.Type // full field type
+	elem      reflect.Type // for slices/arrays/maps: element type; for pointers: pointed-to type
+	stringKey bool         // for maps: whether the key kind is string
+}
+
+// newStructField describes a value of type t located offset bytes into its parent.
+func newStructField(name string, offset uintptr, t reflect.Type) structField {
+	sf := structField{name: name, offset: offset, kind: t.Kind(), typ: t}
+	switch sf.kind {
+	case reflect.Slice, reflect.Array, reflect.Ptr:
+		sf.elem = t.Elem()
+	case reflect.Map:
+		sf.elem = t.Elem()
+		sf.stringKey = t.Key().Kind() == reflect.String
+	}
+	return sf
 }
 
 // parseStructTagName extracts the field name from a msgpack struct tag.
-// Handles "name,omitempty" style tags by extracting just the name part.
+// Handles "name,omitempty" style tags by extracting just the name part, and
+// falls back to defaultName when the tag names no field (e.g. ",omitempty").
 func parseStructTagName(tag, defaultName string) string {
-	if tag == "" || tag == "-" {
-		if tag == "-" {
-			return "-"
-		}
-		return defaultName
-	}
-	for i := 0; i < len(tag); i++ {
-		if tag[i] == ',' {
-			return tag[:i]
-		}
-	}
-	return tag
-}
-
-// buildNestedFieldMap builds a field name to StructField map for nested struct decoding.
-func buildNestedFieldMap(structType reflect.Type) map[string]reflect.StructField {
-	fieldMap := make(map[string]reflect.StructField, structType.NumField())
-	for i := 0; i < structType.NumField(); i++ {
-		f := structType.Field(i)
-		if !f.IsExported() {
-			continue
-		}
-		name := parseStructTagName(f.Tag.Get("msgpack"), f.Name)
-		if name == "-" {
-			continue
-		}
-		fieldMap[name] = f
-	}
-	return fieldMap
+	name, _ := parseFieldTag(tag, defaultName)
+	return name
 }
 
 // newStructDecoder creates a reusable decoder for type T.
@@ -80,19 +68,7 @@ func newStructDecoder[T any]() *StructDecoder[T] {
 			continue
 		}
 
-		sf := structField{
-			name:   name,
-			offset: f.Offset,
-			kind:   f.Type.Kind(),
-		}
-		if f.Type.Kind() == reflect.Slice || f.Type.Kind() == reflect.Map {
-			sf.elem = f.Type.Elem()
-		} else if f.Type.Kind() == reflect.Ptr {
-			sf.elem = f.Type.Elem()
-		} else if f.Type.Kind() == reflect.Struct {
-			sf.structType = f.Type
-		}
-		dec.fields = append(dec.fields, sf)
+		dec.fields = append(dec.fields, newStructField(name, f.Offset, f.Type))
 	}
 
 	return dec
@@ -387,13 +363,16 @@ func (sd *StructDecoder[T]) decodeField(d *Decoder, ptr unsafe.Pointer, field *s
 			}
 			*(*[]float32)(ptr) = arr
 		default:
-			d.pos--
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
+			return sd.decodeGenericSlice(d, ptr, field, format)
 		}
 
+	case reflect.Array:
+		return sd.decodeGenericArray(d, ptr, field, format)
+
 	case reflect.Map:
+		if !field.stringKey {
+			return sd.decodeGenericMap(d, ptr, field, format)
+		}
 		switch field.elem.Kind() {
 		case reflect.String:
 			m, err := sd.decodeStringMap(d, format)
@@ -444,41 +423,26 @@ func (sd *StructDecoder[T]) decodeField(d *Decoder, ptr unsafe.Pointer, field *s
 			}
 			*(*map[string]bool)(ptr) = m
 		case reflect.Interface:
+			if field.elem.NumMethod() != 0 {
+				return ErrUnsupportedType
+			}
 			// map[string]any - use the generic map decoder
 			m, err := sd.decodeMapStringAny(d, format)
 			if err != nil {
 				return err
 			}
 			*(*map[string]any)(ptr) = m
-		case reflect.Map:
-			// Nested map like map[string]map[string][]byte
-			m, err := sd.decodeNestedMap(d, format, field.elem)
-			if err != nil {
-				return err
-			}
-			reflect.NewAt(reflect.MapOf(reflect.TypeOf(""), field.elem), ptr).Elem().Set(reflect.ValueOf(m))
 		default:
-			d.pos--
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
+			return sd.decodeGenericMap(d, ptr, field, format)
 		}
 
 	case reflect.Struct:
-		d.pos--
-		if err := sd.decodeNestedStruct(d, ptr, field.structType); err != nil {
-			return err
-		}
+		return sd.decodeNestedStruct(d, ptr, field.typ, format)
+
+	case reflect.Interface:
+		return sd.decodeInterface(d, ptr, field)
 
 	case reflect.Ptr:
-		// Handle pointer types like *string, *int, *float64, etc.
-		if field.elem == nil {
-			d.pos--
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
-			return nil
-		}
 		// Decode based on the pointed-to type
 		switch field.elem.Kind() {
 		case reflect.String:
@@ -579,18 +543,11 @@ func (sd *StructDecoder[T]) decodeField(d *Decoder, ptr unsafe.Pointer, field *s
 			}
 			*(**bool)(ptr) = &val
 		default:
-			// Fallback for unsupported pointer element types
-			d.pos--
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
+			return sd.decodeGenericPtr(d, ptr, field)
 		}
 
 	default:
-		d.pos--
-		if _, err := d.Decode(); err != nil {
-			return err
-		}
+		return ErrUnsupportedType
 	}
 
 	return nil
@@ -1194,134 +1151,6 @@ func (sd *StructDecoder[T]) decodeMapStringAny(d *Decoder, format byte) (map[str
 	return decodeMapStringAnyWithLen(d, mapLen, sd.zeroCopy)
 }
 
-func (sd *StructDecoder[T]) decodeNestedMap(d *Decoder, format byte, elemType reflect.Type) (any, error) {
-	mapLen, err := d.parseMapLen(format)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.validateMapLen(mapLen); err != nil {
-		return nil, err
-	}
-
-	// Create a new map of the appropriate type
-	mapType := reflect.MapOf(reflect.TypeOf(""), elemType)
-	result := reflect.MakeMapWithSize(mapType, mapLen)
-
-	for i := 0; i < mapLen; i++ {
-		keyBytes, err := d.readStringBytes()
-		if err != nil {
-			return nil, err
-		}
-		var key string
-		if sd.zeroCopy {
-			key = unsafe.String(unsafe.SliceData(keyBytes), len(keyBytes))
-		} else {
-			key = string(keyBytes)
-		}
-
-		// Decode the nested map value
-		f, err := d.readByte()
-		if err != nil {
-			return nil, err
-		}
-		nestedLen, err := d.parseMapLen(f)
-		if err != nil {
-			return nil, err
-		}
-
-		// Create nested map
-		nestedMap := reflect.MakeMapWithSize(elemType, nestedLen)
-		nestedElemType := elemType.Elem()
-
-		for j := 0; j < nestedLen; j++ {
-			nestedKeyBytes, err := d.readStringBytes()
-			if err != nil {
-				return nil, err
-			}
-			var nestedKey string
-			if sd.zeroCopy {
-				nestedKey = unsafe.String(unsafe.SliceData(nestedKeyBytes), len(nestedKeyBytes))
-			} else {
-				nestedKey = string(nestedKeyBytes)
-			}
-
-			// Decode the value based on type
-			val, err := sd.decodeNestedMapValue(d, nestedElemType)
-			if err != nil {
-				return nil, err
-			}
-			nestedMap.SetMapIndex(reflect.ValueOf(nestedKey), reflect.ValueOf(val))
-		}
-
-		result.SetMapIndex(reflect.ValueOf(key), nestedMap)
-	}
-	return result.Interface(), nil
-}
-
-func (sd *StructDecoder[T]) decodeNestedMapValue(d *Decoder, elemType reflect.Type) (any, error) {
-	f, err := d.readByte()
-	if err != nil {
-		return nil, err
-	}
-
-	switch elemType.Kind() {
-	case reflect.Slice:
-		if elemType.Elem().Kind() == reflect.Uint8 {
-			// []byte
-			b, err := sd.decodeBytes(d, f)
-			return b, err
-		}
-	case reflect.String:
-		return sd.decodeString(d, f)
-	case reflect.Int64:
-		return d.decodeInt(f)
-	case reflect.Interface:
-		d.pos--
-		return decodeAnyValue(d, sd.zeroCopy)
-	}
-
-	// Fall back to generic decode
-	d.pos--
-	v, err := d.Decode()
-	if err != nil {
-		return nil, err
-	}
-	return convertValue(v), nil
-}
-
-func convertValue(v Value) any {
-	switch v.Type {
-	case TypeString:
-		return string(v.Bytes)
-	case TypeBinary:
-		return v.Bytes
-	case TypeArray:
-		result := make([]any, len(v.Array))
-		for i, item := range v.Array {
-			result[i] = convertValue(item)
-		}
-		return result
-	case TypeMap:
-		result := make(map[string]any, len(v.Map))
-		for _, kv := range v.Map {
-			result[string(kv.Key)] = convertValue(kv.Value)
-		}
-		return result
-	case TypeBool:
-		return v.Bool
-	case TypeFloat32:
-		return v.Float32
-	case TypeFloat64:
-		return v.Float64
-	case TypeUint:
-		return v.Uint
-	case TypeInt:
-		return v.Int
-	default:
-		return nil
-	}
-}
-
 // Helper functions for decoding primitives
 func decodeInt(d *Decoder, format byte) (int64, error) {
 	if isPositiveFixint(format) {
@@ -1464,154 +1293,9 @@ func (sd *StructDecoder[T]) decodeBytes(d *Decoder, format byte) ([]byte, error)
 	return cp, nil
 }
 
-// decodeNestedStruct decodes a msgpack map into a nested struct using reflection.
-func (sd *StructDecoder[T]) decodeNestedStruct(d *Decoder, ptr unsafe.Pointer, structType reflect.Type) error {
-	format, err := d.readByte()
-	if err != nil {
-		return err
-	}
-
-	if format == formatNil {
-		return nil
-	}
-
-	mapLen, err := d.parseMapLen(format)
-	if err != nil {
-		return err
-	}
-
-	if err := d.validateMapLen(mapLen); err != nil {
-		return err
-	}
-
-	// Get cached field map for the nested struct type
-	fieldMap := getNestedFieldMap(structType)
-
-	// Decode each key-value pair
-	for i := 0; i < mapLen; i++ {
-		keyBytes, err := d.readStringBytes()
-		if err != nil {
-			return err
-		}
-		key := unsafe.String(unsafe.SliceData(keyBytes), len(keyBytes))
-
-		f, ok := fieldMap[key]
-		if !ok {
-			// Skip unknown field
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
-			continue
-		}
-
-		// Decode into the nested field
-		fieldPtr := unsafe.Add(ptr, f.Offset)
-		nestedField := structField{
-			name:   key,
-			offset: f.Offset,
-			kind:   f.Type.Kind(),
-		}
-		if f.Type.Kind() == reflect.Slice || f.Type.Kind() == reflect.Map {
-			nestedField.elem = f.Type.Elem()
-		} else if f.Type.Kind() == reflect.Struct {
-			nestedField.structType = f.Type
-		}
-
-		format, err := d.readByte()
-		if err != nil {
-			return err
-		}
-		if format == formatNil {
-			continue
-		}
-
-		switch nestedField.kind {
-		case reflect.String:
-			s, err := sd.decodeString(d, format)
-			if err != nil {
-				return err
-			}
-			*(*string)(fieldPtr) = s
-		case reflect.Int:
-			v, err := decodeInt(d, format)
-			if err != nil {
-				return err
-			}
-			*(*int)(fieldPtr) = int(v)
-		case reflect.Int64:
-			v, err := decodeInt(d, format)
-			if err != nil {
-				return err
-			}
-			*(*int64)(fieldPtr) = v
-		case reflect.Int32:
-			v, err := decodeInt(d, format)
-			if err != nil {
-				return err
-			}
-			*(*int32)(fieldPtr) = int32(v)
-		case reflect.Uint:
-			v, err := decodeUint(d, format)
-			if err != nil {
-				return err
-			}
-			*(*uint)(fieldPtr) = uint(v)
-		case reflect.Uint64:
-			v, err := decodeUint(d, format)
-			if err != nil {
-				return err
-			}
-			*(*uint64)(fieldPtr) = v
-		case reflect.Float64:
-			v, err := decodeFloat(d, format)
-			if err != nil {
-				return err
-			}
-			*(*float64)(fieldPtr) = v
-		case reflect.Float32:
-			v, err := decodeFloat(d, format)
-			if err != nil {
-				return err
-			}
-			*(*float32)(fieldPtr) = float32(v)
-		case reflect.Bool:
-			if format == formatTrue {
-				*(*bool)(fieldPtr) = true
-			} else if format == formatFalse {
-				*(*bool)(fieldPtr) = false
-			}
-		case reflect.Struct:
-			d.pos--
-			if err := sd.decodeNestedStruct(d, fieldPtr, nestedField.structType); err != nil {
-				return err
-			}
-		default:
-			d.pos--
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
-		}
-	}
-
-	return nil
-}
-
 // Global decoder cache for common struct types
 var structDecoderCache sync.Map
 var structDecoderZeroCopyCache sync.Map
-
-// Cache for nested struct field maps (keyed by reflect.Type)
-var nestedFieldMapCache sync.Map
-
-// getNestedFieldMap returns a cached field map for the given struct type.
-func getNestedFieldMap(structType reflect.Type) map[string]reflect.StructField {
-	if cached, ok := nestedFieldMapCache.Load(structType); ok {
-		return cached.(map[string]reflect.StructField)
-	}
-	fieldMap := buildNestedFieldMap(structType)
-	nestedFieldMapCache.Store(structType, fieldMap)
-	return fieldMap
-}
 
 // GetStructDecoder returns a cached decoder for type T.
 // Creates one if it doesn't exist.
