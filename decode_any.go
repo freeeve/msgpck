@@ -15,8 +15,9 @@ var decoderPool = sync.Pool{
 // DecodeAny decodes a MessagePack value directly into a Go native type.
 // Returns: nil, bool, int64, uint64, float64, string, []byte, []any, map[string]any
 // This is optimized to avoid intermediate Value structs.
-// Strings point into the input buffer and are only valid while it is unchanged;
-// use Unmarshal for results that own their memory.
+//
+// WARNING: strings, including map keys, share memory with the input and change if
+// it is modified or reused. Use Unmarshal for results that own their memory.
 func (d *Decoder) DecodeAny() (any, error) {
 	format, err := d.readByte()
 	if err != nil {
@@ -649,6 +650,8 @@ func (d *Decoder) decodeBinaryReflect(format byte, rv reflect.Value) error {
 //   - *string, *int64, *float64, *bool, *[]byte: decoded from msgpack primitives
 //   - *any: decoded to map[string]any, []any, or primitive types
 //   - *time.Time: decoded from msgpack timestamp extension
+//
+// The result owns its memory, so data may be reused once Unmarshal returns.
 func Unmarshal(data []byte, v any) error {
 	d := decoderPool.Get().(*Decoder)
 	d.Reset(data)

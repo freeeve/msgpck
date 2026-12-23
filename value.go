@@ -73,7 +73,7 @@ type KV struct {
 // Ext represents MessagePack extension data
 type Ext struct {
 	Type int8
-	Data []byte // points into source
+	Data []byte // points into source when returned by Decoder.Decode
 }
 
 // IsNil returns true if the value is nil
@@ -123,7 +123,7 @@ func (v *Value) AsString() string {
 	return string(v.Bytes)
 }
 
-// AsBytes returns Bytes directly (zero-copy reference to source).
+// AsBytes returns Bytes directly, sharing memory with the source. Do not modify it.
 func (v *Value) AsBytes() []byte {
 	return v.Bytes
 }

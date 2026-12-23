@@ -6,7 +6,8 @@ import (
 )
 
 // Decoder reads MessagePack data from a byte slice.
-// It provides zero-copy decoding where possible.
+// Decode and DecodeAny return values that share memory with that slice, so it
+// must not be modified while they are in use; see [GetStructDecoder] for details.
 type Decoder struct {
 	data    []byte
 	pos     int

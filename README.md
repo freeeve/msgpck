@@ -118,17 +118,24 @@ dec.Decode(data, &user)
 
 ### Zero-Copy Mode
 
-When your input buffer outlives the decoded result (common in databases), skip string allocations entirely:
+By default, decoded values own their memory. When your input buffer stays unchanged for as long as you use the result (common in databases), you can opt in to skipping string and `[]byte` copies:
 
 ```go
 // Get cached zero-copy decoder
 dec := msgpck.GetStructDecoder[User](true)
 
-// Strings point directly into 'data' - no copies
+// Strings and []byte values share memory with 'data' - no copies
 dec.Decode(data, &user)
 ```
 
-**Warning**: Zero-copy strings are only valid while the input buffer exists. Copy strings if you need them to outlive the buffer.
+**Warning**: zero-copy results share memory with the input. While you use them:
+- **Don't modify or reuse the input buffer.** Decoded strings would silently change. Watch out for pooled buffers and buffers you pass to `Read`.
+- **Don't write or append to decoded `[]byte` values.** That can overwrite the input.
+- **Don't unmap a memory-mapped input.** Reading a string afterward can crash the program.
+
+One retained string also keeps the whole input in memory. Use `strings.Clone` or `bytes.Clone` for values that must outlive the buffer.
+
+`Decoder.Decode` and `Decoder.DecodeAny` share memory with the input in the same way. `Unmarshal` never does.
 
 ### Generic Type Support
 

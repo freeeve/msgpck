@@ -1,7 +1,8 @@
 package msgpck
 
 // Decode decodes a single MessagePack value.
-// Returns a Value with zero-copy references to strings/binary data in the source.
+// Strings, binary and extension data in the returned Value share memory with the
+// input, which must not be modified while the Value is in use.
 func (d *Decoder) Decode() (Value, error) {
 	format, err := d.readByte()
 	if err != nil {
