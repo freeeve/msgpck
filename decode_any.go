@@ -513,6 +513,11 @@ func (d *Decoder) decodeMapReflect(rv reflect.Value) error {
 	if err := d.validateMapLen(mapLen); err != nil {
 		return err
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
+
 	if rv.IsNil() {
 		rv.Set(reflect.MakeMapWithSize(rv.Type(), mapLen))
 	}
@@ -553,6 +558,11 @@ func (d *Decoder) decodeSliceReflect(rv reflect.Value) error {
 	if err := d.validateArrayLen(arrLen); err != nil {
 		return err
 	}
+	if err := d.enterContainer(); err != nil {
+		return err
+	}
+	defer d.leaveContainer()
+
 	slice := reflect.MakeSlice(rv.Type(), arrLen, arrLen)
 	for i := 0; i < arrLen; i++ {
 		if err := d.decodeReflect(slice.Index(i)); err != nil {

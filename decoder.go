@@ -8,10 +8,11 @@ import (
 // Decoder reads MessagePack data from a byte slice.
 // It provides zero-copy decoding where possible.
 type Decoder struct {
-	data  []byte
-	pos   int
-	cfg   Config
-	depth int
+	data    []byte
+	pos     int
+	cfg     Config
+	depth   int
+	claimed int // values declared by all container headers read so far
 }
 
 // NewDecoder creates a new Decoder for the given data with default config
@@ -35,6 +36,7 @@ func (d *Decoder) Reset(data []byte) {
 	d.data = data
 	d.pos = 0
 	d.depth = 0
+	d.claimed = 0
 }
 
 // Remaining returns the number of unread bytes
@@ -194,28 +196,36 @@ func (d *Decoder) validateBinaryLen(length int) error {
 	return nil
 }
 
-// validateArrayLen checks if length is valid for an array
+// claimValues records that a container header declared n more values and
+// returns ErrUnexpectedEOF if the input cannot hold them. Every value takes at
+// least one byte of its own, so the total declared across a message can never
+// exceed its size. Checking the running total, not just each header, keeps
+// nested containers from each reserving memory for the same remaining bytes.
+func (d *Decoder) claimValues(n int) error {
+	if !d.hasBytes(n) || n > len(d.data)-d.claimed {
+		return ErrUnexpectedEOF
+	}
+	d.claimed += n
+	return nil
+}
+
+// validateArrayLen checks an array header against MaxArrayLen and the input
+// size. Call it exactly once per array, before allocating.
 func (d *Decoder) validateArrayLen(length int) error {
 	if length > d.cfg.MaxArrayLen {
 		return ErrArrayTooLong
 	}
-	// Sanity check: each element needs at least 1 byte
-	if !d.hasBytes(length) {
-		return ErrUnexpectedEOF
-	}
-	return nil
+	return d.claimValues(length)
 }
 
-// validateMapLen checks if length is valid for a map
+// validateMapLen checks a map header against MaxMapLen and the input size,
+// counting a key and a value per entry. Call it exactly once per map, before
+// allocating.
 func (d *Decoder) validateMapLen(length int) error {
 	if length > d.cfg.MaxMapLen {
 		return ErrMapTooLong
 	}
-	// Sanity check: each key-value pair needs at least 2 bytes
-	if !d.hasBytes(length * 2) {
-		return ErrUnexpectedEOF
-	}
-	return nil
+	return d.claimValues(length * 2)
 }
 
 // validateExtLen checks if length is valid for ext data

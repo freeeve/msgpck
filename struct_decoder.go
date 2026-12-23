@@ -1145,9 +1145,6 @@ func (sd *StructDecoder[T]) decodeMapStringAny(d *Decoder, format byte) (map[str
 	if err != nil {
 		return nil, err
 	}
-	if err := d.validateMapLen(mapLen); err != nil {
-		return nil, err
-	}
 	return decodeMapStringAnyWithLen(d, mapLen, sd.zeroCopy)
 }
 

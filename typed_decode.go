@@ -187,6 +187,11 @@ func decodeArrayAnyWithLen(d *Decoder, length int, zeroCopy bool) ([]any, error)
 	if err := d.validateArrayLen(length); err != nil {
 		return nil, err
 	}
+	if err := d.enterContainer(); err != nil {
+		return nil, err
+	}
+	defer d.leaveContainer()
+
 	arr := make([]any, length)
 	for i := 0; i < length; i++ {
 		v, err := decodeAnyValue(d, zeroCopy)
@@ -202,6 +207,11 @@ func decodeMapStringAnyWithLen(d *Decoder, length int, zeroCopy bool) (map[strin
 	if err := d.validateMapLen(length); err != nil {
 		return nil, err
 	}
+	if err := d.enterContainer(); err != nil {
+		return nil, err
+	}
+	defer d.leaveContainer()
+
 	m := make(map[string]any, length)
 	for i := 0; i < length; i++ {
 		keyBytes, err := d.readStringBytes()
