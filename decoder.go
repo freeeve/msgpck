@@ -471,6 +471,9 @@ func (d *Decoder) decodeFloat(format byte) (float64, error) {
 	case formatUint32:
 		v, err := d.readUint32()
 		return float64(v), err
+	case formatUint64:
+		v, err := d.readUint64()
+		return float64(v), err
 	case formatInt8:
 		v, err := d.readInt8()
 		return float64(v), err
