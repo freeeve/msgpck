@@ -1388,8 +1388,8 @@ func TestErrorCases(t *testing.T) {
 		type S struct {
 			A int `msgpack:"a"`
 		}
-		cfg := DefaultConfig().WithMaxMapLen(0)
-		data := []byte{0x81, 0xa1, 'a', 0x01}
+		cfg := DefaultConfig().WithMaxMapLen(1)
+		data := []byte{0x82, 0xa1, 'a', 0x01, 0xa1, 'b', 0x01}
 		var s S
 		err := UnmarshalWithConfig(data, &s, cfg)
 		if err != ErrMapTooLong {

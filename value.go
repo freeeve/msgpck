@@ -81,7 +81,7 @@ func (v *Value) IsNil() bool {
 	return v.Type == TypeNil
 }
 
-// AsBool returns the value as bool. Panics if Type != TypeBool.
+// AsBool returns the value as bool. It returns false if Type != TypeBool.
 func (v *Value) AsBool() bool {
 	return v.Bool
 }

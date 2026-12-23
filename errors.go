@@ -30,6 +30,13 @@ var (
 	// ErrTypeMismatch is returned when decoding into an incompatible type
 	ErrTypeMismatch = errors.New("msgpck: type mismatch")
 
+	// ErrOverflow is returned when a number does not fit the Go type it is
+	// decoded into, such as 300 into a uint8 or a negative value into a uint
+	ErrOverflow = errors.New("msgpck: number overflows target type")
+
+	// ErrNilPointer is returned when a struct codec is given a nil pointer
+	ErrNilPointer = errors.New("msgpck: nil pointer")
+
 	// ErrNotPointer is returned when DecodeStruct is called with a non-pointer
 	ErrNotPointer = errors.New("msgpck: decode target must be a pointer")
 

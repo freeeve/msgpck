@@ -1032,7 +1032,7 @@ func TestDecodeMapStringString(t *testing.T) {
 		}
 	})
 
-	t.Run("nil value in map returns error", func(t *testing.T) {
+	t.Run("nil value in map decodes to empty string", func(t *testing.T) {
 		e := NewEncoder(64)
 		e.writeByte(fixmapPrefix | 1)
 		e.writeByte(fixstrPrefix | 1)
@@ -1041,9 +1041,9 @@ func TestDecodeMapStringString(t *testing.T) {
 
 		var result map[string]string
 		err := Unmarshal(e.Bytes(), &result)
-		// map[string]string expects string values, nil returns type mismatch
-		if err != ErrTypeMismatch {
-			t.Errorf("expected ErrTypeMismatch, got err=%v", err)
+		// nil decodes to the zero value of its target, as everywhere else
+		if v, ok := result["k"]; err != nil || !ok || v != "" {
+			t.Errorf("got %q (present %v), err=%v; want an empty string", v, ok, err)
 		}
 	})
 }

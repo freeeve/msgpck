@@ -1336,9 +1336,11 @@ func TestDecodeStructValidationErrors(t *testing.T) {
 	}
 
 	t.Run("max depth", func(t *testing.T) {
-		cfg := DefaultConfig().WithMaxDepth(0)
-		data := []byte{0x81, 0xa1, 's', 0xa4, 't', 'e', 's', 't'}
-		var d Data
+		cfg := DefaultConfig().WithMaxDepth(1)
+		data := []byte{0x81, 0xa1, 'x', 0x81, 0xa1, 's', 0xa4, 't', 'e', 's', 't'}
+		var d struct {
+			X Data `msgpack:"x"`
+		}
 		err := UnmarshalWithConfig(data, &d, cfg)
 		if err != ErrMaxDepthExceeded {
 			t.Errorf("expected ErrMaxDepthExceeded, got %v", err)
@@ -1346,8 +1348,8 @@ func TestDecodeStructValidationErrors(t *testing.T) {
 	})
 
 	t.Run("map too long", func(t *testing.T) {
-		cfg := DefaultConfig().WithMaxMapLen(0)
-		data := []byte{0x81, 0xa1, 's', 0xa4, 't', 'e', 's', 't'}
+		cfg := DefaultConfig().WithMaxMapLen(1)
+		data := []byte{0x82, 0xa1, 's', 0xa4, 't', 'e', 's', 't', 0xa1, 'x', 0x01}
 		var d Data
 		err := UnmarshalWithConfig(data, &d, cfg)
 		if err != ErrMapTooLong {
@@ -1476,8 +1478,8 @@ func TestDecodeIntoMapValidation(t *testing.T) {
 	}
 
 	t.Run("map too long", func(t *testing.T) {
-		cfg := DefaultConfig().WithMaxMapLen(0)
-		data := []byte{0x81, 0xa1, 'm', 0x81, 0xa1, 'k', 0x42}
+		cfg := DefaultConfig().WithMaxMapLen(1)
+		data := []byte{0x81, 0xa1, 'm', 0x82, 0xa1, 'k', 0x42, 0xa1, 'j', 0x42}
 		var d Data
 		err := UnmarshalWithConfig(data, &d, cfg)
 		if err != ErrMapTooLong {
@@ -1486,8 +1488,8 @@ func TestDecodeIntoMapValidation(t *testing.T) {
 	})
 
 	t.Run("map16 too long", func(t *testing.T) {
-		cfg := DefaultConfig().WithMaxMapLen(0)
-		data := []byte{0x81, 0xa1, 'm', formatMap16, 0, 1, 0xa1, 'k', 0x42}
+		cfg := DefaultConfig().WithMaxMapLen(1)
+		data := []byte{0x81, 0xa1, 'm', formatMap16, 0, 2, 0xa1, 'k', 0x42, 0xa1, 'j', 0x42}
 		var d Data
 		err := UnmarshalWithConfig(data, &d, cfg)
 		if err != ErrMapTooLong {
@@ -1505,8 +1507,8 @@ func TestDecodeIntoStructValidation(t *testing.T) {
 	}
 
 	t.Run("nested map too long", func(t *testing.T) {
-		cfg := DefaultConfig().WithMaxMapLen(0)
-		data := []byte{0x81, 0xa1, 'i', 0x81, 0xa1, 'v', 0x42}
+		cfg := DefaultConfig().WithMaxMapLen(1)
+		data := []byte{0x81, 0xa1, 'i', 0x82, 0xa1, 'v', 0x42, 0xa1, 'w', 0x42}
 		var o Outer
 		err := UnmarshalWithConfig(data, &o, cfg)
 		if err != ErrMapTooLong {

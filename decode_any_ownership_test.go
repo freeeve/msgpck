@@ -100,9 +100,9 @@ func TestUnmarshalMapBehavior(t *testing.T) {
 		}
 	})
 
-	t.Run("nil leaves the map unchanged", func(t *testing.T) {
+	t.Run("nil resets the map", func(t *testing.T) {
 		m := map[string]string{"a": "b"}
-		if err := Unmarshal([]byte{formatNil}, &m); err != nil || len(m) != 1 {
+		if err := Unmarshal([]byte{formatNil}, &m); err != nil || m != nil {
 			t.Errorf("got %v, err %v", m, err)
 		}
 	})

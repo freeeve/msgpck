@@ -14,6 +14,9 @@ type Decoder struct {
 	cfg     Config
 	depth   int
 	claimed int // values declared by all container headers read so far
+
+	// zeroCopy makes decoded strings and bytes share memory with data
+	zeroCopy bool
 }
 
 // NewDecoder creates a new Decoder for the given data with default config
@@ -24,11 +27,12 @@ func NewDecoder(data []byte) *Decoder {
 	}
 }
 
-// NewDecoderWithConfig creates a new Decoder with custom config
+// NewDecoderWithConfig creates a new Decoder with custom config. Limits left
+// at zero use their defaults.
 func NewDecoderWithConfig(data []byte, cfg Config) *Decoder {
 	return &Decoder{
 		data: data,
-		cfg:  cfg,
+		cfg:  cfg.withDefaults(),
 	}
 }
 
@@ -38,6 +42,7 @@ func (d *Decoder) Reset(data []byte) {
 	d.pos = 0
 	d.depth = 0
 	d.claimed = 0
+	d.zeroCopy = false
 }
 
 // Remaining returns the number of unread bytes
@@ -400,7 +405,8 @@ func (d *Decoder) DecodeStringArray() ([]string, error) {
 	return result, nil
 }
 
-// decodeInt decodes an integer from the given format byte.
+// decodeInt decodes an integer from the given format byte. Unsigned values
+// above the int64 range return ErrOverflow.
 func (d *Decoder) decodeInt(format byte) (int64, error) {
 	if isPositiveFixint(format) {
 		return int64(format), nil
@@ -420,6 +426,9 @@ func (d *Decoder) decodeInt(format byte) (int64, error) {
 		return int64(v), err
 	case formatUint64:
 		v, err := d.readUint64()
+		if err == nil && v > math.MaxInt64 {
+			return 0, ErrOverflow
+		}
 		return int64(v), err
 	case formatInt8:
 		v, err := d.readInt8()
@@ -437,7 +446,8 @@ func (d *Decoder) decodeInt(format byte) (int64, error) {
 	}
 }
 
-// decodeUint decodes an unsigned integer from the given format byte.
+// decodeUint decodes an unsigned integer from the given format byte. Negative
+// values return ErrOverflow.
 func (d *Decoder) decodeUint(format byte) (uint64, error) {
 	if isPositiveFixint(format) {
 		return uint64(format), nil
@@ -454,50 +464,26 @@ func (d *Decoder) decodeUint(format byte) (uint64, error) {
 		return uint64(v), err
 	case formatUint64:
 		return d.readUint64()
-	default:
-		return 0, ErrTypeMismatch
 	}
+	v, err := d.decodeInt(format)
+	if err == nil && v < 0 {
+		return 0, ErrOverflow
+	}
+	return uint64(v), err
 }
 
-// decodeFloat decodes a float from the given format byte.
+// decodeFloat decodes a float or an integer from the given format byte.
 func (d *Decoder) decodeFloat(format byte) (float64, error) {
-	if isPositiveFixint(format) {
-		return float64(format), nil
-	}
-	if isNegativeFixint(format) {
-		return float64(int8(format)), nil
-	}
 	switch format {
 	case formatFloat32:
 		v, err := d.readFloat32()
 		return float64(v), err
 	case formatFloat64:
 		return d.readFloat64()
-	case formatUint8:
-		v, err := d.readUint8()
-		return float64(v), err
-	case formatUint16:
-		v, err := d.readUint16()
-		return float64(v), err
-	case formatUint32:
-		v, err := d.readUint32()
-		return float64(v), err
 	case formatUint64:
 		v, err := d.readUint64()
 		return float64(v), err
-	case formatInt8:
-		v, err := d.readInt8()
-		return float64(v), err
-	case formatInt16:
-		v, err := d.readInt16()
-		return float64(v), err
-	case formatInt32:
-		v, err := d.readInt32()
-		return float64(v), err
-	case formatInt64:
-		v, err := d.readInt64()
-		return float64(v), err
-	default:
-		return 0, ErrTypeMismatch
 	}
+	v, err := d.decodeInt(format)
+	return float64(v), err
 }

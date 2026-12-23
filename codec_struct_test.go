@@ -86,11 +86,11 @@ func TestStructDirectRoundTrip(t *testing.T) {
 
 // TestStructDirectNilClearsFields checks that nil values reset every field.
 func TestStructDirectNilClearsFields(t *testing.T) {
-	info := getStructInfo(reflect.TypeFor[directFields]())
+	fields := codecFieldsOf(reflect.TypeFor[directFields]())
 	e := NewEncoder(256)
-	e.EncodeMapHeader(len(info.fields))
-	for _, f := range info.fields {
-		e.EncodeStringBytes(f.name)
+	e.EncodeMapHeader(len(fields))
+	for _, f := range fields {
+		e.EncodeString(f.name)
 		e.EncodeNil()
 	}
 	got := filledDirectFields()
@@ -105,7 +105,7 @@ func TestStructDirectNilClearsFields(t *testing.T) {
 // TestStructDirectErrors gives every field a value of the wrong type, an
 // element of the wrong type, and truncated input.
 func TestStructDirectErrors(t *testing.T) {
-	for _, f := range getStructInfo(reflect.TypeFor[directFields]()).fields {
+	for _, f := range codecFieldsOf(reflect.TypeFor[directFields]()) {
 		header := append([]byte{fixmapPrefix | 1}, f.nameEncoded...)
 		for _, value := range [][]byte{
 			{invalidFormat}, {fixarrayPrefix | 1, invalidFormat}, {fixmapPrefix | 1, 0xa1, 'k', invalidFormat},
@@ -199,4 +199,11 @@ func TestStructEncoderResultsAreIndependent(t *testing.T) {
 	if !bytes.Equal(first, want) {
 		t.Error("a later Encode changed an earlier result")
 	}
+}
+
+// codecFieldsOf returns the fields the codec for struct type t encodes.
+func codecFieldsOf(t reflect.Type) []codecField {
+	b := codecBuilder{pending: map[reflect.Type]*typeCodec{}}
+	var embedded []codecField
+	return dedupeFields(b.collectFields(t, 0, 0, &embedded))
 }

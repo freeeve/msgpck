@@ -13,7 +13,8 @@ const (
 	DefaultMaxDepth     = 10000         // practical limit for nested structures
 )
 
-// Config controls decoder/encoder behavior and security limits
+// Config controls decoder limits. A limit left at zero uses its default, so
+// Config{MaxDepth: 32} changes only the depth limit.
 type Config struct {
 	// MaxStringLen is the maximum allowed string length in bytes
 	MaxStringLen int
@@ -79,5 +80,19 @@ func (c Config) WithMaxExtLen(n int) Config {
 // WithMaxDepth returns a new Config with the specified MaxDepth
 func (c Config) WithMaxDepth(n int) Config {
 	c.MaxDepth = n
+	return c
+}
+
+// withDefaults returns c with every unset limit replaced by its default.
+func (c Config) withDefaults() Config {
+	def := DefaultConfig()
+	for _, limit := range []struct{ value, fallback *int }{
+		{&c.MaxStringLen, &def.MaxStringLen}, {&c.MaxBinaryLen, &def.MaxBinaryLen}, {&c.MaxArrayLen, &def.MaxArrayLen},
+		{&c.MaxMapLen, &def.MaxMapLen}, {&c.MaxExtLen, &def.MaxExtLen}, {&c.MaxDepth, &def.MaxDepth},
+	} {
+		if *limit.value <= 0 {
+			*limit.value = *limit.fallback
+		}
+	}
 	return c
 }

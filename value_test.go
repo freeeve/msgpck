@@ -56,37 +56,6 @@ func TestValueMethods2(t *testing.T) {
 	})
 }
 
-func TestValueToAny(t *testing.T) {
-	// Create various Value types and decode them, then use DecodeAny which converts
-	tests := []struct {
-		name  string
-		value Value
-	}{
-		{"nil", Value{Type: TypeNil}},
-		{"bool true", Value{Type: TypeBool, Bool: true}},
-		{"bool false", Value{Type: TypeBool, Bool: false}},
-		{"int", Value{Type: TypeInt, Int: -42}},
-		{"uint", Value{Type: TypeUint, Uint: 42}},
-		{"float32", Value{Type: TypeFloat32, Float32: 3.14}},
-		{"float64", Value{Type: TypeFloat64, Float64: 2.718}},
-		{"string", Value{Type: TypeString, Bytes: []byte("hello")}},
-		{"binary", Value{Type: TypeBinary, Bytes: []byte{1, 2, 3}}},
-		{"empty array", Value{Type: TypeArray, Array: []Value{}}},
-		{"array", Value{Type: TypeArray, Array: []Value{{Type: TypeInt, Int: 1}}}},
-		{"empty map", Value{Type: TypeMap, Map: []KV{}}},
-		{"map", Value{Type: TypeMap, Map: []KV{{Key: []byte("k"), Value: Value{Type: TypeInt, Int: 1}}}}},
-		{"ext", Value{Type: TypeExt, Ext: Ext{Type: 1, Data: []byte{1}}}},
-		{"unknown type", Value{Type: Type(255)}},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			// This tests valueToAny internally
-			_ = valueToAny(&tc.value)
-		})
-	}
-}
-
 func TestValueAsHelpers(t *testing.T) {
 	t.Run("AsInt from uint", func(t *testing.T) {
 		v := Value{Type: TypeUint, Uint: 42}
