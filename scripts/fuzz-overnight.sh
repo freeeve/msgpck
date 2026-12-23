@@ -3,7 +3,7 @@
 # Overnight fuzz testing script for msgpck
 #
 # Usage:
-#   ./scripts/fuzz-overnight.sh              # Run all fuzz tests (~40min each, ~8h total)
+#   ./scripts/fuzz-overnight.sh              # Run all fuzz tests (~40min each, ~8.5h total)
 #   ./scripts/fuzz-overnight.sh 1h           # Run each test for 1 hour
 #   ./scripts/fuzz-overnight.sh 10m FuzzDecoder  # Run specific test for 10 minutes
 #   FUZZ_PARALLEL=8 ./scripts/fuzz-overnight.sh  # Use 8 workers (default: 4)
@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
-# Default time per fuzz target (8 hours / 12 targets ≈ 40 minutes each)
+# Default time per fuzz target (~8.5 hours / 13 targets ≈ 40 minutes each)
 TIME_PER_TARGET="${1:-40m}"
 SPECIFIC_TARGET="${2:-}"
 
@@ -33,8 +33,8 @@ DATE=$(date +%Y-%m-%d-%H%M%S)
 LOG_DIR="$PROJECT_ROOT/logs/fuzz-$DATE"
 mkdir -p "$LOG_DIR"
 
-# All fuzz targets (12 total)
-TARGETS="FuzzDecoder FuzzRoundTrip FuzzRoundTripInt FuzzRoundTripFloat FuzzMapDecode FuzzMapStringString FuzzStructDecode FuzzCachedStructDecoder FuzzDecodeStructFunc FuzzStructEncoder FuzzNestedStructures FuzzLargeCollections"
+# All fuzz targets (13 total)
+TARGETS="FuzzDecoder FuzzRoundTrip FuzzRoundTripInt FuzzRoundTripFloat FuzzMapDecode FuzzMapStringString FuzzStructDecode FuzzCachedStructDecoder FuzzStructUnmarshal FuzzStructEncoder FuzzNestedStructures FuzzLargeCollections FuzzStructRoundtrip"
 
 # Track results
 RESULTS_FILE="$LOG_DIR/results.txt"
