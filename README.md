@@ -41,7 +41,10 @@ Medium is an 8-field struct, Large a 23-field struct, and Map an 8-entry
 Results depend on your data, so measure with your own payloads.
 
 All six libraries read each other's output for these payloads; the comparison's
-tests check every writer against every reader.
+tests check every writer against every reader. That includes `time.Time`, with
+one exception: tinylib/msgp writes its own time extension (type 5) by default,
+which the other libraries, msgpck included, cannot read. Its `AppendTimeExt` and
+`WriteTimeExt` write the standard timestamp, which all of them read.
 
 The comparison is a separate module, which keeps msgpck free of dependencies:
 ```bash
