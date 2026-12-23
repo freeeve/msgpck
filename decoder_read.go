@@ -1,5 +1,7 @@
 package msgpck
 
+import "encoding/binary"
+
 // intValue decodes the next value as an integer within [lo, hi]. Nil decodes
 // to zero.
 func (d *Decoder) intValue(lo, hi int64) (int64, error) {
@@ -24,11 +26,26 @@ func (d *Decoder) intValue(lo, hi int64) (int64, error) {
 }
 
 // uintValue decodes the next value as an unsigned integer no larger than
-// limit. Nil decodes to zero.
+// limit. Nil decodes to zero. Small values in the fixint, uint8 and uint16
+// formats are read without the general format switch.
 func (d *Decoder) uintValue(limit uint64) (uint64, error) {
 	if d.pos < len(d.data) {
 		if v := uint64(d.data[d.pos]); v <= 0x7f && v <= limit {
 			d.pos++
+			return v, nil
+		}
+	}
+	if p := d.pos; len(d.data)-p >= 3 {
+		var v uint64
+		size := 0
+		switch d.data[p] {
+		case formatUint8:
+			v, size = uint64(d.data[p+1]), 2
+		case formatUint16:
+			v, size = uint64(binary.BigEndian.Uint16(d.data[p+1:])), 3
+		}
+		if size != 0 && v <= limit {
+			d.pos = p + size
 			return v, nil
 		}
 	}
