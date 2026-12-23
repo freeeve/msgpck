@@ -1,6 +1,7 @@
 package benchmarks
 
 import (
+	"bytes"
 	"reflect"
 	"testing"
 
@@ -87,36 +88,39 @@ func maps() []codec[map[string]any] {
 		}})
 }
 
+// check encodes v with every library and decodes every encoding with every
+// library, so each one must read what each of the others writes.
 func check[T any](t *testing.T, cs []codec[T], v T, strict bool) {
-	common, err := vmi.Marshal(&v)
-	if err != nil {
-		t.Fatal(err)
+	encoded := map[string][]byte{}
+	for _, c := range cs {
+		if c.enc == nil {
+			continue
+		}
+		b, err := c.enc(&v)
+		if err != nil {
+			t.Errorf("%s enc: %v", c.name, err)
+			continue
+		}
+		encoded[c.name] = bytes.Clone(b)
 	}
 	for _, c := range cs {
-		in := [][]byte{common}
-		if c.enc != nil {
-			b, err := c.enc(&v)
-			if err != nil {
-				t.Errorf("%s enc: %v", c.name, err)
-				continue
-			}
-			in = append(in, b)
-		}
-		for _, b := range in {
+		for writer, b := range encoded {
 			var got T
 			if err := c.dec(b, &got); err != nil {
-				t.Errorf("%s dec: %v", c.name, err)
+				t.Errorf("%s reading %s: %v", c.name, writer, err)
 			} else if strict && !reflect.DeepEqual(got, v) {
-				t.Errorf("%s: got %+v", c.name, got)
+				t.Errorf("%s reading %s: got %+v", c.name, writer, got)
 			} else if !strict && reflect.ValueOf(got).Len() != reflect.ValueOf(v).Len() {
-				t.Errorf("%s: wrong len %v", c.name, got)
+				t.Errorf("%s reading %s: wrong len %v", c.name, writer, got)
 			}
 		}
 	}
+	t.Logf("%d readers x %d writers", len(cs), len(encoded))
 }
 
-// TestRoundTrip checks that every library decodes its own output and
-// vmihailenco's back to the original, so the timings compare equal work.
+// TestRoundTrip checks that every library decodes the output of every other
+// back to the original, so the libraries are interchangeable for these types
+// and the timings compare equal work.
 func TestRoundTrip(t *testing.T) {
 	check(t, structs[Medium](), medium, true)
 	check(t, structs[Large](), large, true)
