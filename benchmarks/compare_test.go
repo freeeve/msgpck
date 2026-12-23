@@ -80,7 +80,11 @@ func structs[T any]() []codec[T] {
 func maps() []codec[map[string]any] {
 	return append(common[map[string]any](), codec[map[string]any]{"msgp-codegen",
 		func(v *map[string]any) ([]byte, error) { return msgp.AppendMapStrIntf(nil, *v) },
-		func(b []byte, v *map[string]any) error { m, _, err := msgp.ReadMapStrIntfBytes(b, nil); *v = m; return err }})
+		func(b []byte, v *map[string]any) error {
+			m, _, err := msgp.ReadMapStrIntfBytes(b, nil)
+			*v = m
+			return err
+		}})
 }
 
 func check[T any](t *testing.T, cs []codec[T], v T, strict bool) {
