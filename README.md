@@ -23,43 +23,59 @@ So I built msgpck focused on the common case: decoding known struct types and ma
 
 ## Performance
 
-Benchmarks vs vmihailenco/msgpack (Apple M3 Max):
+Compared with other Go MessagePack libraries (median ns/op, lower is better):
+
+| Library | Medium encode | Medium decode | Large encode | Large decode | Map encode | Map decode |
+|---|---|---|---|---|---|---|
+| **msgpck** cached codecs | 164 | 325 | 437 | 832 | -- | -- |
+| **msgpck** cached, zero-copy | -- | 240 | -- | 617 | -- | -- |
+| **msgpck** `Marshal`/`Unmarshal` | 331 | 488 | 841 | 1199 | **221** | 551 |
+| tinylib/msgp v1.6.5 (generated code) | **132** | **239** | **263** | **551** | 260 | **516** |
+| vmihailenco/msgpack v5.4.1 | 407 | 635 | 1077 | 1789 | 500 | 728 |
+| shamaton/msgpack v3.3.0 | 333 | 426 | 775 | 1081 | 1145 | 1181 |
+| ugorji/go/codec v1.3.2 | 317 | 466 | 677 | 1175 | 351 | 1205 |
+| hashicorp/go-msgpack v2.1.5 | 557 | 767 | 1278 | 2042 | 978 | 1706 |
+
+Medium is an 8-field struct, Large a 23-field struct, and Map an 8-entry
+`map[string]any`. Measured in December 2026 on an Apple M3 Max with Go 1.27.5.
+Results depend on your data, so measure with your own payloads.
+
+The comparison is a separate module, which keeps msgpck free of dependencies:
+```bash
+cd benchmarks && go test -bench=. -benchmem
+```
 
 ### Struct Operations (using cached `GetStructEncoder`/`GetStructDecoder`)
 | Operation | msgpck | allocs |
 |-----------|--------|--------|
-| SmallStruct Encode | 61 ns | 1 |
-| MediumStruct Encode | 226 ns | 1 |
-| SmallStruct Decode | 65 ns | 2 |
-| SmallStruct Decode (`zeroCopy: true`) | 50 ns | 1 |
-| MediumStruct Decode | 446 ns | 13 |
-| MediumStruct Decode (`zeroCopy: true`) | 338 ns | 4 |
-
-### Large Struct Operations
-| Operation | msgpck | allocs |
-|-----------|--------|--------|
-| LargeStruct Encode (cached) | 768 ns | 9 |
-| LargeStruct Decode (cached) | 1169 ns | 30 |
-| LargeStruct Decode (`zeroCopy: true`) | 839 ns | 6 |
+| SmallStruct Encode | 75 ns | 1 |
+| MediumStruct Encode | 160 ns | 1 |
+| LargeStruct Encode | 435 ns | 2 |
+| SmallStruct Decode | 43 ns | 2 |
+| SmallStruct Decode (`zeroCopy: true`) | 34 ns | 1 |
+| MediumStruct Decode | 316 ns | 13 |
+| MediumStruct Decode (`zeroCopy: true`) | 236 ns | 4 |
+| LargeStruct Decode | 822 ns | 30 |
+| LargeStruct Decode (`zeroCopy: true`) | 601 ns | 6 |
 
 ### Generic Slice (1M items - simulates database column storage)
 | Operation | msgpck | allocs |
 |-----------|--------|--------|
-| 1M int64 Encode | 8.7 ms | 1 |
-| 1M int64 Decode | 7.2 ms | 3 |
-| 1M uint16 Encode | 8.6 ms | 1 |
-| 1M uint16 Decode | 6.2 ms | 2 |
+| 1M int64 Encode | 4.6 ms | 16 |
+| 1M int64 Decode | 4.2 ms | 2 |
+| 1M uint16 Encode | 4.5 ms | 15 |
+| 1M uint16 Decode | 3.4 ms | 2 |
 
 ### Map Operations
 | Operation | msgpck | allocs |
 |-----------|--------|--------|
-| SmallMap Encode (`Marshal`) | 82 ns | 1 |
-| MediumMap Encode (`Marshal`) | 251 ns | 1 |
-| SmallMap Decode (`Unmarshal`) | 336 ns | 10 |
-| MediumMap Decode (`Unmarshal`) | 1235 ns | 40 |
-| StringMap Decode (`Unmarshal`) | 532 ns | 19 |
+| SmallMap Encode (`Marshal`) | 68 ns | 1 |
+| MediumMap Encode (`Marshal`) | 220 ns | 1 |
+| SmallMap Decode (`Unmarshal`) | 148 ns | 7 |
+| MediumMap Decode (`Unmarshal`) | 533 ns | 33 |
+| StringMap Decode (`Unmarshal`) | 206 ns | 11 |
 
-Run benchmarks yourself:
+Run msgpck's own benchmarks:
 ```bash
 go test -bench=. -benchmem
 ```
