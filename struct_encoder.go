@@ -1,6 +1,7 @@
 package msgpck
 
 import (
+	"bytes"
 	"reflect"
 	"sync"
 	"unsafe"
@@ -129,14 +130,14 @@ func parseFieldTag(tag, fieldName string) (string, bool) {
 // This method is safe for concurrent use.
 // For zero-allocation encoding, use EncodeWith with your own Encoder.
 func (se *StructEncoder[T]) Encode(src *T) ([]byte, error) {
-	e := NewEncoder(256)
+	e := encoderPool.Get().(*Encoder)
+	e.Reset()
+	defer encoderPool.Put(e)
 
-	err := se.encodeInto(e, unsafe.Pointer(src))
-	if err != nil {
+	if err := se.encodeInto(e, unsafe.Pointer(src)); err != nil {
 		return nil, err
 	}
-
-	return e.buf, nil
+	return bytes.Clone(e.buf), nil
 }
 
 // EncodeWith encodes using a provided encoder.

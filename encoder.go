@@ -3,7 +3,6 @@ package msgpck
 import (
 	"encoding/binary"
 	"math"
-	"unsafe"
 )
 
 // Encoder writes MessagePack data to a byte buffer.
@@ -43,52 +42,29 @@ func (e *Encoder) Len() int {
 	return len(e.buf)
 }
 
-// grow ensures there's space for n more bytes
-func (e *Encoder) grow(n int) {
-	if cap(e.buf)-len(e.buf) >= n {
-		return
-	}
-	// Double capacity or add n, whichever is larger
-	newCap := cap(e.buf) * 2
-	if newCap < len(e.buf)+n {
-		newCap = len(e.buf) + n
-	}
-	newBuf := make([]byte, len(e.buf), newCap)
-	copy(newBuf, e.buf)
-	e.buf = newBuf
-}
-
 // writeByte writes a single byte
 func (e *Encoder) writeByte(b byte) {
-	e.grow(1)
 	e.buf = append(e.buf, b)
 }
 
 // writeBytes writes multiple bytes
 func (e *Encoder) writeBytes(b []byte) {
-	e.grow(len(b))
 	e.buf = append(e.buf, b...)
 }
 
 // writeUint16 writes a big-endian uint16
 func (e *Encoder) writeUint16(v uint16) {
-	e.grow(2)
-	e.buf = append(e.buf, 0, 0)
-	binary.BigEndian.PutUint16(e.buf[len(e.buf)-2:], v)
+	e.buf = binary.BigEndian.AppendUint16(e.buf, v)
 }
 
 // writeUint32 writes a big-endian uint32
 func (e *Encoder) writeUint32(v uint32) {
-	e.grow(4)
-	e.buf = append(e.buf, 0, 0, 0, 0)
-	binary.BigEndian.PutUint32(e.buf[len(e.buf)-4:], v)
+	e.buf = binary.BigEndian.AppendUint32(e.buf, v)
 }
 
 // writeUint64 writes a big-endian uint64
 func (e *Encoder) writeUint64(v uint64) {
-	e.grow(8)
-	e.buf = append(e.buf, 0, 0, 0, 0, 0, 0, 0, 0)
-	binary.BigEndian.PutUint64(e.buf[len(e.buf)-8:], v)
+	e.buf = binary.BigEndian.AppendUint64(e.buf, v)
 }
 
 // EncodeNil writes a nil value
@@ -163,7 +139,7 @@ func (e *Encoder) EncodeFloat64(v float64) {
 	e.writeUint64(math.Float64bits(v))
 }
 
-// EncodeString writes a string value (zero-copy using unsafe)
+// EncodeString writes a string value
 func (e *Encoder) EncodeString(v string) {
 	length := len(v)
 
@@ -179,8 +155,7 @@ func (e *Encoder) EncodeString(v string) {
 		e.writeByte(formatStr32)
 		e.writeUint32(uint32(length))
 	}
-	// Zero-copy string to bytes using unsafe
-	e.writeBytes(unsafe.Slice(unsafe.StringData(v), length))
+	e.buf = append(e.buf, v...)
 }
 
 // EncodeStringBytes writes a string from bytes

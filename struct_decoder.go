@@ -2,6 +2,7 @@ package msgpck
 
 import (
 	"reflect"
+	"slices"
 	"sync"
 	"unsafe"
 )
@@ -68,7 +69,10 @@ func newStructDecoder[T any]() *StructDecoder[T] {
 			continue
 		}
 
-		dec.fields = append(dec.fields, newStructField(name, f.Offset, f.Type))
+		// The first of several fields with one name receives the value
+		if !slices.ContainsFunc(dec.fields, func(sf structField) bool { return sf.name == name }) {
+			dec.fields = append(dec.fields, newStructField(name, f.Offset, f.Type))
+		}
 	}
 
 	return dec
@@ -135,6 +139,7 @@ func (sd *StructDecoder[T]) decodeInto(d *Decoder, ptr unsafe.Pointer) error {
 		return err
 	}
 
+	next := 0
 	// Single pass: read each key-value and match to registered fields
 	for i := 0; i < mapLen; i++ {
 		// Read key
@@ -144,12 +149,19 @@ func (sd *StructDecoder[T]) decodeInto(d *Decoder, ptr unsafe.Pointer) error {
 		}
 		key := unsafe.String(unsafe.SliceData(keyBytes), len(keyBytes))
 
-		// Find matching field via linear scan (fastest for typical struct sizes)
+		// Input usually lists fields in declaration order, so try the one after
+		// the previous match before scanning
 		var field *structField
-		for i := range sd.fields {
-			if sd.fields[i].name == key {
-				field = &sd.fields[i]
-				break
+		if next < len(sd.fields) && sd.fields[next].name == key {
+			field = &sd.fields[next]
+			next++
+		} else {
+			for i := range sd.fields {
+				if sd.fields[i].name == key {
+					field = &sd.fields[i]
+					next = i + 1
+					break
+				}
 			}
 		}
 

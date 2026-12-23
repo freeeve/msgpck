@@ -13,9 +13,13 @@ type structInfo struct {
 
 // fieldInfo holds info about a single struct field
 type fieldInfo struct {
-	index     []int  // field index path (supports embedded)
-	name      []byte // msgpack field name
-	omitempty bool
+	index       []int  // field index path (supports embedded)
+	name        []byte // msgpack field name
+	nameEncoded []byte // name with its msgpack string header
+	omitempty   bool
+	shadowed    bool       // an earlier field has the same name
+	direct      directKind // how to access the field without reflection
+	offset      uintptr    // offset from the start of the outermost struct
 }
 
 // structCache caches struct info to avoid repeated reflection
@@ -35,12 +39,19 @@ func getStructInfo(t reflect.Type) *structInfo {
 // buildStructInfo builds struct info via reflection
 func buildStructInfo(t reflect.Type) *structInfo {
 	info := &structInfo{}
-	buildStructFields(t, nil, info)
+	buildStructFields(t, nil, 0, info)
+	seen := make(map[string]bool, len(info.fields))
+	for i := range info.fields {
+		name := string(info.fields[i].name)
+		info.fields[i].shadowed = seen[name]
+		seen[name] = true
+	}
 	return info
 }
 
-// buildStructFields recursively builds field info, handling embedded structs
-func buildStructFields(t reflect.Type, index []int, info *structInfo) {
+// buildStructFields recursively builds field info for t, located base bytes
+// into the outermost struct, handling embedded structs
+func buildStructFields(t reflect.Type, index []int, base uintptr, info *structInfo) {
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
 
@@ -53,7 +64,7 @@ func buildStructFields(t reflect.Type, index []int, info *structInfo) {
 
 		// Handle embedded structs
 		if field.Anonymous && field.Type.Kind() == reflect.Struct {
-			buildStructFields(field.Type, fieldIndex, info)
+			buildStructFields(field.Type, fieldIndex, base+field.Offset, info)
 			continue
 		}
 
@@ -69,9 +80,12 @@ func buildStructFields(t reflect.Type, index []int, info *structInfo) {
 		}
 
 		fi := fieldInfo{
-			index:     fieldIndex,
-			name:      []byte(name),
-			omitempty: strings.Contains(opts, "omitempty"),
+			index:       fieldIndex,
+			name:        []byte(name),
+			nameEncoded: preEncodeString(name),
+			omitempty:   strings.Contains(opts, "omitempty"),
+			direct:      directKindOf(field.Type),
+			offset:      base + field.Offset,
 		}
 		info.fields = append(info.fields, fi)
 	}
@@ -291,6 +305,8 @@ func (d *Decoder) DecodeStruct(v any) error {
 
 	// Get cached struct info
 	info := getStructInfo(rv.Type())
+	base := rv.Addr().UnsafePointer()
+	next := 0
 
 	// Decode each key-value pair
 	for i := 0; i < mapLen; i++ {
@@ -317,14 +333,7 @@ func (d *Decoder) DecodeStruct(v any) error {
 		}
 
 		// Find matching field
-		var field *fieldInfo
-		for j := range info.fields {
-			if bytesEqual(info.fields[j].name, key) {
-				field = &info.fields[j]
-				break
-			}
-		}
-
+		field := info.matchField(key, &next)
 		if field == nil {
 			// Skip unknown field
 			_, err := d.Decode()
@@ -334,19 +343,8 @@ func (d *Decoder) DecodeStruct(v any) error {
 			continue
 		}
 
-		// Get the field value
-		fv := rv.FieldByIndex(field.index)
-		if !fv.CanSet() {
-			// Skip non-settable field
-			_, err := d.Decode()
-			if err != nil {
-				return err
-			}
-			continue
-		}
-
 		// Decode into the field
-		if err := d.decodeIntoValue(fv); err != nil {
+		if err := d.decodeStructField(rv, base, field); err != nil {
 			return err
 		}
 	}
@@ -788,6 +786,8 @@ func (d *Decoder) decodeIntoStruct(rv reflect.Value, format byte) error {
 	defer d.leaveContainer()
 
 	info := getStructInfo(rv.Type())
+	base := rv.Addr().UnsafePointer()
+	next := 0
 
 	for i := 0; i < mapLen; i++ {
 		// Read key
@@ -801,14 +801,7 @@ func (d *Decoder) decodeIntoStruct(rv reflect.Value, format byte) error {
 		}
 
 		// Find matching field
-		var field *fieldInfo
-		for j := range info.fields {
-			if bytesEqual(info.fields[j].name, keyBytes) {
-				field = &info.fields[j]
-				break
-			}
-		}
-
+		field := info.matchField(keyBytes, &next)
 		if field == nil {
 			// Skip unknown field
 			if _, err := d.Decode(); err != nil {
@@ -817,15 +810,7 @@ func (d *Decoder) decodeIntoStruct(rv reflect.Value, format byte) error {
 			continue
 		}
 
-		fv := rv.FieldByIndex(field.index)
-		if !fv.CanSet() {
-			if _, err := d.Decode(); err != nil {
-				return err
-			}
-			continue
-		}
-
-		if err := d.decodeIntoValue(fv); err != nil {
+		if err := d.decodeStructField(rv, base, field); err != nil {
 			return err
 		}
 	}

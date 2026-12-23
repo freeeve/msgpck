@@ -3,6 +3,7 @@ package msgpck
 import (
 	"reflect"
 	"sync"
+	"unsafe"
 )
 
 // Encode encodes any Go value to msgpack.
@@ -186,30 +187,39 @@ func (e *Encoder) encodeMap(rv reflect.Value) error {
 	return nil
 }
 
-// encodeStruct encodes a struct as a map
+// encodeStruct encodes a struct as a map. A struct that is not addressable is
+// copied first, so its fields can be read through a pointer.
 func (e *Encoder) encodeStruct(rv reflect.Value) error {
+	if !rv.CanAddr() {
+		addressable := reflect.New(rv.Type()).Elem()
+		addressable.Set(rv)
+		rv = addressable
+	}
 	info := getStructInfo(rv.Type())
+	base := rv.Addr().UnsafePointer()
 
-	// Count non-empty fields
-	fields := make([]int, 0, len(info.fields))
-	for i, fi := range info.fields {
-		fv := rv.FieldByIndex(fi.index)
-		if fi.omitempty && isEmptyValue(fv) {
+	count := len(info.fields)
+	for i := range info.fields {
+		if f := &info.fields[i]; f.omitempty && isEmptyValue(rv.FieldByIndex(f.index)) {
+			count--
+		}
+	}
+	e.EncodeMapHeader(count)
+
+	for i := range info.fields {
+		f := &info.fields[i]
+		if f.omitempty && isEmptyValue(rv.FieldByIndex(f.index)) {
 			continue
 		}
-		fields = append(fields, i)
-	}
-
-	e.EncodeMapHeader(len(fields))
-
-	for _, idx := range fields {
-		fi := &info.fields[idx]
-		e.EncodeStringBytes(fi.name)
-		if err := e.encodeValue(rv.FieldByIndex(fi.index)); err != nil {
+		e.writeBytes(f.nameEncoded)
+		done, err := e.encodeDirect(unsafe.Add(base, f.offset), f.direct)
+		if !done {
+			err = e.encodeValue(rv.FieldByIndex(f.index))
+		}
+		if err != nil {
 			return err
 		}
 	}
-
 	return nil
 }
 
