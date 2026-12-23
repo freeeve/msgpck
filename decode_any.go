@@ -15,6 +15,8 @@ var decoderPool = sync.Pool{
 // DecodeAny decodes a MessagePack value directly into a Go native type.
 // Returns: nil, bool, int64, uint64, float64, string, []byte, []any, map[string]any
 // This is optimized to avoid intermediate Value structs.
+// Strings point into the input buffer and are only valid while it is unchanged;
+// use Unmarshal for results that own their memory.
 func (d *Decoder) DecodeAny() (any, error) {
 	format, err := d.readByte()
 	if err != nil {
@@ -234,7 +236,8 @@ func (d *Decoder) decodeMapAny(length int) (map[string]any, error) {
 	return m, nil
 }
 
-// valueToAny converts a Value to a Go native type (for compatibility)
+// valueToAny converts a Value to a Go native type (for compatibility).
+// The result owns its memory and does not point into the input buffer.
 func valueToAny(v *Value) any {
 	switch v.Type {
 	case TypeNil:
@@ -250,7 +253,7 @@ func valueToAny(v *Value) any {
 	case TypeFloat64:
 		return v.Float64
 	case TypeString:
-		return unsafe.String(unsafe.SliceData(v.Bytes), len(v.Bytes))
+		return string(v.Bytes)
 	case TypeBinary:
 		cp := make([]byte, len(v.Bytes))
 		copy(cp, v.Bytes)
@@ -264,12 +267,11 @@ func valueToAny(v *Value) any {
 	case TypeMap:
 		m := make(map[string]any, len(v.Map))
 		for i := range v.Map {
-			key := unsafe.String(unsafe.SliceData(v.Map[i].Key), len(v.Map[i].Key))
-			m[key] = valueToAny(&v.Map[i].Value)
+			m[string(v.Map[i].Key)] = valueToAny(&v.Map[i].Value)
 		}
 		return m
 	case TypeExt:
-		return v.Ext
+		return Ext{Type: v.Ext.Type, Data: append([]byte{}, v.Ext.Data...)}
 	default:
 		return nil
 	}
@@ -355,7 +357,7 @@ func (d *Decoder) decodeReflect(rv reflect.Value) error {
 
 	case reflect.Interface:
 		// Decode to any
-		val, err := d.DecodeAny()
+		val, err := decodeOwnedAny(d)
 		if err != nil {
 			return err
 		}
@@ -498,6 +500,37 @@ func (d *Decoder) decodeBoolValue() (bool, error) {
 	}
 }
 
+// fillStringMap decodes n entries into m, allocating it if nil. It avoids the
+// per-entry reflection that decodeMapReflect needs for arbitrary map types.
+func fillStringMap[V any](d *Decoder, m *map[string]V, n int, decode func(*Decoder) (V, error)) error {
+	if *m == nil {
+		*m = make(map[string]V, n)
+	}
+	for i := 0; i < n; i++ {
+		key, err := d.decodeStringValue()
+		if err != nil {
+			return err
+		}
+		val, err := decode(d)
+		if err != nil {
+			return err
+		}
+		(*m)[key] = val
+	}
+	return nil
+}
+
+// decodeOwnedAny decodes any value into memory independent of the input. Like
+// DecodeAny, it reports a map key that is not a string as ErrInvalidFormat.
+func decodeOwnedAny(d *Decoder) (any, error) {
+	v, err := decodeAnyValue(d, false)
+	if err == ErrTypeMismatch {
+		return nil, ErrInvalidFormat
+	}
+	return v, err
+}
+
+// decodeMapReflect decodes a map, adding to rv if it already holds one.
 func (d *Decoder) decodeMapReflect(rv reflect.Value) error {
 	format, err := d.readByte()
 	if err != nil {
@@ -518,17 +551,25 @@ func (d *Decoder) decodeMapReflect(rv reflect.Value) error {
 	}
 	defer d.leaveContainer()
 
+	if rv.CanAddr() {
+		switch m := rv.Addr().Interface().(type) {
+		case *map[string]any:
+			return fillStringMap(d, m, mapLen, decodeOwnedAny)
+		case *map[string]string:
+			return fillStringMap(d, m, mapLen, (*Decoder).decodeStringValue)
+		}
+	}
 	if rv.IsNil() {
 		rv.Set(reflect.MakeMapWithSize(rv.Type(), mapLen))
 	}
-	keyType := rv.Type().Key()
-	valType := rv.Type().Elem()
+	key := reflect.New(rv.Type().Key()).Elem()
+	val := reflect.New(rv.Type().Elem()).Elem()
 	for i := 0; i < mapLen; i++ {
-		key := reflect.New(keyType).Elem()
+		key.SetZero()
+		val.SetZero()
 		if err := d.decodeReflect(key); err != nil {
 			return err
 		}
-		val := reflect.New(valType).Elem()
 		if err := d.decodeReflect(val); err != nil {
 			return err
 		}

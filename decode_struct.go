@@ -412,7 +412,7 @@ func (d *Decoder) decodeIntoValue(rv reflect.Value) error {
 			if err != nil {
 				return err
 			}
-			rv.SetBytes(v)
+			rv.SetBytes(append([]byte{}, v...))
 		} else {
 			// Other slice
 			return d.decodeIntoSlice(rv, format)
@@ -754,16 +754,15 @@ func (d *Decoder) decodeIntoMap(rv reflect.Value, format byte) error {
 		rv.Set(reflect.MakeMapWithSize(rv.Type(), mapLen))
 	}
 
-	keyType := rv.Type().Key()
-	valType := rv.Type().Elem()
-
+	key := reflect.New(rv.Type().Key()).Elem()
+	val := reflect.New(rv.Type().Elem()).Elem()
 	for i := 0; i < mapLen; i++ {
-		key := reflect.New(keyType).Elem()
+		key.SetZero()
+		val.SetZero()
 		if err := d.decodeIntoValue(key); err != nil {
 			return err
 		}
 
-		val := reflect.New(valType).Elem()
 		if err := d.decodeIntoValue(val); err != nil {
 			return err
 		}
